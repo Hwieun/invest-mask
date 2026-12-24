@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f5f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141815" media="(prefers-color-scheme: dark)">
+<title>거래내역 가리기</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>거래내역 가리기</h1>
+    <p>파일은 이 휴대폰 안에서만 처리합니다. 비행기 모드에서도 작동합니다.</p>
+  </header>
+
+  <section>
+    <h2>1. 파일 선택</h2>
+    <label class="button primary" for="files">거래내역 파일 추가</label>
+    <input id="files" class="hidden-input" type="file" multiple accept=".xlsx,.xls,.csv,.tsv,.pdf">
+    <p class="hint">엑셀, CSV, PDF. 엑셀이 가장 정확합니다.</p>
+    <ul id="file-list"></ul>
+  </section>
+
+  <section>
+    <h2>2. 구조 확인</h2>
+    <p class="hint">열 제목만 보이고 값은 가려집니다. 표를 못 찾을 때 이 내용을 복사해 물어보세요.</p>
+    <button id="peek" type="button" disabled>구조 보기</button>
+    <div id="peek-result" hidden>
+      <pre id="peek-text" tabindex="0"></pre>
+      <button id="copy" type="button">복사</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 가린 결과 만들기</h2>
+    <label for="names">가릴 이름 <span class="hint">본인·가족, 쉼표로 구분. 저장하지 않습니다.</span></label>
+    <input id="names" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button id="convert" class="primary" type="button" disabled>가린 결과 만들기</button>
+    <div id="result" hidden>
+      <p id="summary" role="status"></p>
+      <ul id="stats"></ul>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="미리보기"><table id="preview"></table></div>
+      <p class="hint">종목명, 날짜, 단가는 그대로 나옵니다. 금액과 수량은 배수를 곱했지만 암호화가 아니므로 공유하기 전에 확인하세요.</p>
+      <div class="row">
+        <button id="share" class="primary" type="button" hidden>공유</button>
+        <a id="save" class="button" download="거래내역.csv">CSV 저장</a>
+      </div>
+    </div>
+  </section>
+
+  <details>
+    <summary>비밀 배수</summary>
+    <p class="hint">금액과 수량에 곱하는 값입니다. 공유하지 마세요. 휴대폰을 바꾸거나 브라우저 데이터를 지우면 사라지니 따로 적어 두세요.</p>
+    <label for="factor">현재 배수 <span class="hint">0.5 이상 5 미만, 소수 6자리까지</span></label>
+    <input id="factor" type="text" inputmode="decimal" autocomplete="off">
+    <p id="factor-status" class="hint" role="status"></p>
+  </details>
+</main>
+
+<dialog id="password-dialog" aria-labelledby="password-title">
+  <form method="dialog">
+    <h2 id="password-title">PDF 비밀번호</h2>
+    <p id="password-file"></p>
+    <label for="password">보통 생년월일입니다. 저장하지 않습니다.</label>
+    <input id="password" type="password" autocomplete="off">
+    <div class="row">
+      <button value="ok" class="primary">열기</button>
+      <button value="skip" type="button" id="password-skip">건너뛰기</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
