@@ -9,6 +9,7 @@ export const COLUMNS = {
   세금: ["제세금합", "제세금", "세금합계", "세금", "거래세"],
   통화: ["통화코드", "통화", "마켓"],
 };
+const COLUMN_NAMES = new Set(Object.values(COLUMNS).flat());
 export const OUTPUT = ["증권사", "날짜", "시각", "구분", "종목", "수량", "단가", "금액", "수수료", "세금", "통화"];
 const SCALED = new Set(["수량", "금액", "수수료", "세금"]);
 
@@ -47,9 +48,13 @@ export function clean(value) {
   return value == null ? "" : String(value).normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
+function columnName(cell) {
+  return cell.replace(/\(.*?\)|\[.*?\]|\s/g, "");
+}
+
 // 이름을 찾아 지우지 않고 아는 열만 통과: 못 찾은 개인정보가 새는 것 방지
 export function findHeader(row) {
-  const names = row.map((cell) => cell.replace(/\(.*?\)|\[.*?\]|\s/g, ""));
+  const names = row.map(columnName);
   const found = {};
   for (const [column, aliases] of Object.entries(COLUMNS)) {
     const alias = aliases.find((name) => names.includes(name));
@@ -69,9 +74,33 @@ export function shape(cell) {
 export function describe(rows) {
   const filled = rows.filter((row) => row.some(Boolean));
   const start = filled.findIndex((row) => findHeader(row));
-  const from = Math.max(0, start - 1);
-  const lines = filled.slice(from, from + (start < 0 ? 15 : 5)).map((row) => "  " + row.map(shape).join(" | "));
-  return [`${filled.length}행, 제목 줄 ${start < 0 ? "못 찾음" : "찾음"}`, ...lines].join("\n");
+  if (start >= 0) {
+    const from = Math.max(0, start - 1);
+    return [`${filled.length}행, 제목 줄 찾음`, ...filled.slice(from, from + 5).map(outline)].join("\n");
+  }
+  const from = Math.max(0, likelyTable(filled) - 2);
+  return [`${filled.length}행, 제목 줄 못 찾음, ${from + 1}번째 줄부터`, ...filled.slice(from, from + 18).map(outline)].join("\n");
+}
+
+function countKnownNames(row) {
+  return row.filter((cell) => COLUMN_NAMES.has(columnName(cell))).length;
+}
+
+function likelyTable(rows) {
+  const counts = rows.map(countKnownNames);
+  const most = counts.reduce((a, b) => Math.max(a, b), 0);
+  if (most >= 2) return counts.indexOf(most);
+  return rows.findIndex((row) => row.length >= 4);
+}
+
+// 아는 제목 3개 이상 + 숫자 없음 → 제목 줄로 보고 모르는 제목도 표시. 나머지 줄은 값 가림
+function outline(row) {
+  const isTitle = countKnownNames(row) >= 3 && !row.some((cell) => /\d/.test(cell));
+  const cells = row.map((cell, i) => {
+    const text = isTitle && cell ? cell : shape(cell);
+    return row.lefts ? `${text}@${row.lefts[i]}` : text;
+  });
+  return "  " + cells.join(" | ");
 }
 
 function classify(text) {
@@ -221,6 +250,8 @@ export function layoutPages(pages) {
         }
         rows.push(row);
       } else {
+        // 두 줄 제목의 열 맞춤 단서. 10 단위로 반올림해 금액 자릿수 노출 줄임
+        texts.lefts = cells.map((cell) => Math.round(cell.left / 10) * 10);
         rows.push(texts);
       }
     }

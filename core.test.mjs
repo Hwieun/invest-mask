@@ -72,3 +72,19 @@ test("PDF 글자를 제목 위치에 맞춰 열로 나눈다", () => {
   ]);
   assert.deepEqual(rows.slice(1), [["2020-03-20", "매수", "", "430,000"], ["2020-03-21", "매도", "5", ""]]);
 });
+
+test("제목이 두 줄인 PDF는 표지 대신 표 부분을 값 없이 보여 준다", () => {
+  const item = (text, left, y) => ({ text, left, right: left + 30, y, height: 8 });
+  const cover = Array.from({ length: 30 }, (_, i) => item(i === 3 ? "홍길동" : "안내문", 0, 700 - i * 20));
+  const table = [
+    item("거래일자", 0, 700), item("종목명", 100, 700), item("수량", 200, 700), item("유가잔고", 300, 700),
+    item("거래종류", 0, 685), item("단가", 200, 685),
+    item("2020-03-20", 0, 670), item("삼성전자", 100, 670), item("7,654,321", 200, 670), item("김철수", 300, 670),
+  ];
+  const text = describe(layoutPages([cover, table]));
+  hidden(text);
+  assert.ok(!text.includes("삼성전자"));
+  assert.match(text, /거래일자@0 \| 종목명@100 \| 수량@200 \| 유가잔고@300/);
+  assert.match(text, /거래종류@0 \| 단가@200/);
+  assert.match(text, /날짜:9999-99-99@0 \| <글자>@100 \| <숫자>@200/);
+});
