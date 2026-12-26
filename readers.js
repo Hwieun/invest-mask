@@ -1,4 +1,4 @@
-import { clean, layoutPages, Unreadable, upright } from "./core.js?v=5";
+import { clean, layoutPages, Unreadable, upright } from "./core.js?v=6";
 
 function readText(bytes) {
   for (const encoding of ["utf-8", "euc-kr"]) {

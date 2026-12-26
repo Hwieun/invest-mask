@@ -16,18 +16,18 @@ const COLUMN_NAMES = new Set(Object.values(COLUMNS).flat());
 export const OUTPUT = ["증권사", "날짜", "시각", "구분", "종목", "수량", "단가", "금액", "수수료", "세금", "통화"];
 // 앞에서부터 0이 아닌 첫 값: 해외 거래는 외화, 입출금은 거래금액이 비어 있을 수 있음
 const AMOUNTS = ["외화금액", "외화입출금액", "금액", "입출금액"];
-const SCALED =new Set(["수량", "금액", "수수료", "세금"]);
+const SCALED = new Set(["수량", "금액", "수수료", "세금"]);
 
-// 위에서부터 먼저 맞는 것: "배당금입금" → 배당, "매수취소" → 취소
+// 위에서부터 먼저 맞는 것: "배당금입금" → 배당, "매수취소" → 취소, "주식매수입고" → 매수
 const KINDS = [
   ["취소", /취소|정정/],
   ["환전", /환전|외화매[수도]/],
   ["배당", /배당|분배금/],
   ["이자", /이자|이용료/],
-  ["입고", /입고/],
-  ["출고", /출고/],
   ["매수", /매수/],
   ["매도", /매도/],
+  ["입고", /입고/],
+  ["출고", /출고/],
   ["입금", /입금/],
   ["출금", /출금/],
   ["세금", /세금|원천징수/],
@@ -49,6 +49,8 @@ const HINT_TERMS = [
   ...SAFE_TERMS, "일자", "일시", "유가", "증권", "은행", "결제", "매매", "평가", "손익", "대출", "이율", "만기", "담보", "처리",
   "채권", "상품", "펀드", "대상", "메모", "방법", "매체", "입출", "미수", "변제", "연체", "지점", "발급", "용도", "기간", "페이지",
   "세액", "소득세", "주민세", "농특세", "예탁", "증거금", "환산", "약정", "제비용",
+  "공모", "청약", "유상", "무상", "증자", "분할", "병합", "상장", "타사", "당사", "출자", "환매", "해지", "수익증권", "상환", "재투자",
+  "납입", "이벤트", "캐시백", "지급", "환급", "연금", "소수점", "대금", "권리", "단수주", "외국", "자동", "오픈",
 ].filter((term) => term.length >= 2).sort((a, b) => b.length - a.length);
 const HINT_OR_CHAR = new RegExp(`(${HINT_TERMS.join("|")})|.`, "gu");
 const DATE = /^\s*(20\d\d)\D{0,2}(\d{1,2})\D{0,2}(\d{1,2})(?!\d)(?:\D{0,4}(\d{1,2}:\d{2}))?/;
@@ -95,10 +97,38 @@ export function describe(rows) {
   const start = filled.findIndex((row) => findHeader(row));
   if (start >= 0) {
     const from = Math.max(0, start - 1);
-    return [`${filled.length}행, 제목 줄 찾음`, ...filled.slice(from, from + 5).map(outline)].join("\n");
+    const { stats } = convertTable(rows, "", parseFactor("1"), []);
+    return [
+      `${filled.length}행, 제목 줄 찾음`,
+      ...filled.slice(from, from + 5).map(outline),
+      "  거래 종류별 건수와 값이 있는 칸:",
+      ...summarizeKinds(filled),
+      `  읽은 결과: ${Object.entries(stats).map(([key, n]) => `${key} ${n}`).join(", ")}`,
+    ].join("\n");
   }
   const from = Math.max(0, likelyTable(filled) - 2);
   return [`${filled.length}행, 제목 줄 못 찾음, ${from + 1}번째 줄부터`, ...filled.slice(from, from + 110).map(outline)].join("\n");
+}
+
+function summarizeKinds(rows) {
+  let header = null;
+  const kinds = new Map();
+  for (const row of rows) {
+    const next = findHeader(row);
+    if (next) header = next;
+    if (next || !header || !parseDate(row[header.날짜] ?? "")) continue;
+    const name = shape(row[header.구분] ?? "");
+    const kind = kinds.get(name) ?? { total: 0, filled: {} };
+    kinds.set(name, kind);
+    kind.total++;
+    for (const [column, i] of Object.entries(header)) {
+      if (column !== "날짜" && column !== "구분" && /[^0.,\s-]/.test(row[i] ?? "")) kind.filled[column] = (kind.filled[column] ?? 0) + 1;
+    }
+  }
+  return Array.from(kinds, ([name, { total, filled }]) => {
+    const columns = Object.entries(filled).map(([column, n]) => `${column} ${n}`);
+    return `  - ${name} ${total}건: ${columns.join(", ")}`;
+  });
 }
 
 function countKnownNames(row) {
@@ -120,6 +150,10 @@ function outline(row) {
 function classify(text) {
   const compact = text.replaceAll(" ", "");
   return KINDS.find(([, pattern]) => pattern.test(compact))?.[0] ?? "기타";
+}
+
+function isTrade(kind) {
+  return kind === "매수" || kind === "매도";
 }
 
 function parseDate(text) {
@@ -191,6 +225,8 @@ export function convertTable(rows, broker, factor, names) {
   const records = [];
   const stats = {};
   const count = (key) => (stats[key] = (stats[key] ?? 0) + 1);
+  // "매수입고"와 "매수출금"이 따로 적힌 표 → 주식 쪽만 매매, 돈 쪽은 결제. 한 거래를 두 번 세는 것 방지
+  const cashApart = rows.some((row) => row.some((cell) => /매수입고|매도출고/.test(cell)));
   for (const row of rows) {
     if (!row.some(Boolean)) continue;
     const next = findHeader(row);
@@ -208,7 +244,8 @@ export function convertTable(rows, broker, factor, names) {
       count("날짜가 없어 뺀 행");
       continue;
     }
-    const kind = classify(cell("구분"));
+    let kind = classify(cell("구분"));
+    if (cashApart && isTrade(kind) && /[입출]금/.test(cell("구분"))) kind = "결제";
     const record = Object.fromEntries(OUTPUT.map((column) => [column, ""]));
     Object.assign(record, { 증권사: broker, 날짜: when[0], 시각: when[1], 구분: kind });
     if (WITH_SYMBOL.has(kind)) record.종목 = scrub(cell("종목"), names);
@@ -228,13 +265,18 @@ export function convertTable(rows, broker, factor, names) {
       if ((column === "단가" || column === "금액") && !currency) currency = number.unit === "원" ? "KRW" : number.unit;
     }
     record.통화 = /^[A-Z]{3,5}$/.test(currency) ? currency : "";
-    if (kind === "매수" || kind === "매도") {
+    if (isTrade(kind)) {
       const { 수량: quantity, 단가: price, 금액: total } = record;
       if (!(Math.abs(quantity * price - total) <= total * 0.02)) count("수량×단가와 금액이 다른 행");
     }
     count("내보낸 행");
     count(`구분:${kind}`);
     records.push(record);
+  }
+  // 비용이 양쪽 줄에 다 적힌 경우 주식 쪽만 남김
+  for (const column of ["수수료", "세금"]) {
+    const onTrades = records.some((r) => isTrade(r.구분) && Number(r[column]) > 0);
+    if (onTrades) for (const r of records) if (r.구분 === "결제") r[column] = "";
   }
   if (!header) count("표를 못 찾음");
   return { records, stats };
