@@ -1,4 +1,4 @@
-import { clean, layoutPages, Unreadable } from "./core.js?v=4";
+import { clean, layoutPages, Unreadable, upright } from "./core.js?v=5";
 
 function readText(bytes) {
   for (const encoding of ["utf-8", "euc-kr"]) {
@@ -82,13 +82,16 @@ export async function readPdf(bytes, pdfjs, askPassword, cMapUrl) {
     for (let n = 1; n <= pdf.numPages; n++) {
       const { items } = await (await pdf.getPage(n)).getTextContent();
       pages.push(
-        items.map(({ str, transform, width, height }) => ({
-          text: str,
-          left: transform[4],
-          right: transform[4] + width,
-          y: transform[5],
-          height: height || Math.hypot(transform[2], transform[3]),
-        })),
+        upright(
+          items.map(({ str, transform: [a, b, c, d, x, y], width, height }) => ({
+            text: str,
+            x,
+            y,
+            width,
+            height: height || Math.hypot(c, d),
+            turn: (Math.round(Math.atan2(b, a) / (Math.PI / 2)) + 4) % 4,
+          })),
+        ),
       );
     }
     const rows = layoutPages(pages);

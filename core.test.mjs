@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { convertTable, describe, finish, layoutPages, newFactor, parseFactor, shape, toCsv } from "./core.js";
+import { convertTable, describe, finish, layoutPages, newFactor, parseFactor, shape, toCsv, upright } from "./core.js";
 import { parseCsv } from "./readers.js";
 
 const HEADER = ["거래일자", "거래구분", "종목명", "수량", "단가", "거래금액", "수수료", "상대계좌", "잔액"];
@@ -94,4 +94,55 @@ test("금융 용어만 남기고 이름과 숫자는 가린다", () => {
   assert.equal(shape("국민은행 123-45"), "○○은행 999-99");
   assert.equal(shape("홍길동"), "<글자>");
   assert.equal(shape("7,654,321"), "<숫자>");
+});
+
+// 실제 PDF의 구조 보기에서 얻은 좌표: 90도 돌아간 표, 거래 한 건이 두 줄, 34 간격. 값은 지어낸 것
+function turnedPage(trades) {
+  const items = [];
+  const add = (x, y, text, width = [...text].reduce((sum, c) => sum + (c > "\u1100" ? 8 : /[.,: ]/.test(c) ? 2.2 : 4.5), 0)) =>
+    items.push({ text, x, y, width, height: 8, turn: 1 });
+  add(101, 27, "계좌번호"); add(101, 87, "123-4567-8901-2"); add(101, 426, "고객명"); add(101, 491, "홍길동");
+  const top = [[27, "거래일자"], [128, "거래종류"], [257, "종목번호 / 상품"], [372, "수수료"], [442, "거래금액"], [512, "예수금잔액"], [570, "외화거래금액"], [633, "외화예수금"], [698, "미수금잔고"], [764, "미수발생금액"]];
+  const bottom = [[27, "거래번호"], [77, "원번호"], [119, "거래수량"], [182, "단가"], [275, "종목명"], [368, "제세금합"], [442, "입출금액"], [516, "유가잔고"], [570, "외화입출금액"], [626, "외화유가잔고"], [702, "통화코드"], [764, "미수변제금액"]];
+  for (const [y, text] of top) add(164, y, text);
+  for (const [y, text] of bottom) add(181, y, text);
+  const right = (x, end, text) => text && add(x, end - [...text].reduce((s, c) => s + (/[.,]/.test(c) ? 2.2 : 4.5), 0), text);
+  trades.forEach((t, i) => {
+    const x = 198 + 34 * i;
+    add(x, 24, `${t.date} ${t.kind}`);
+    right(x, 415, t.fee); right(x, 498, t.amount); right(x, 562, "7,654,321"); right(x, 621, t.foreign);
+    right(x + 17, 63 + 4.5, "1"); right(x + 17, 158, t.quantity); right(x + 17, 415, t.tax); right(x + 17, 498, t.cash);
+    if (t.joined) add(x + 17, 218 - [...t.price].reduce((s, c) => s + (/[.,]/.test(c) ? 2.2 : 4.5), 0), `${t.price} ${t.name}`);
+    else {
+      right(x + 17, 218, t.price);
+      if (t.name) add(x + 17, 221, t.name);
+    }
+    if (t.currency) add(x + 17, 707, t.currency);
+  });
+  return items;
+}
+
+const TRADES = [
+  { date: "2020/03/19", kind: "이체입금", amount: "1,000,000", cash: "1,000,000" },
+  { date: "2020/03/20", kind: "주식매수", quantity: "10", price: "43,000", name: "삼성전자", amount: "430,000", fee: "60", cash: "430,060" },
+  { date: "2020/03/21", kind: "주식매수", quantity: "3", price: "9,985", name: "KODEX 200 ETF", joined: true, amount: "29,955", fee: "10", cash: "29,965" },
+  { date: "2021/01/11", kind: "주식매도", quantity: "10", price: "91,000", name: "삼성전자", amount: "910,000", fee: "130", tax: "2,093", cash: "907,777" },
+  { date: "2021/05/03", kind: "해외주식매수", quantity: "2", price: "150.5000", name: "애플", joined: true, foreign: "301.00", currency: "USD", fee: "0.75" },
+];
+
+test("90도 돌아가고 한 거래가 두 줄인 PDF를 읽는다", () => {
+  const rows = layoutPages([upright(turnedPage(TRADES)), upright(turnedPage(TRADES.slice(0, 2)))]);
+  const { records, stats } = convertTable(rows, "", parseFactor("1"), []);
+  hidden(toCsv(records));
+  assert.equal(records.length, 7);
+  assert.equal(stats["날짜가 없어 뺀 행"], undefined);
+  assert.equal(stats["수량×단가와 금액이 다른 행"], undefined);
+  const brief = records.slice(0, 5).map((r) => [r.구분, r.종목, r.수량, r.단가, r.금액, r.수수료, r.세금, r.통화].join("|"));
+  assert.deepEqual(brief, [
+    "입금||||1000000|||KRW",
+    "매수|삼성전자|10|43000|430000|60||KRW",
+    "매수|KODEX 200 ETF|3|9985|29955|10||KRW",
+    "매도|삼성전자|10|91000|910000|130|2093|KRW",
+    "매수|애플|2|150.5|301|0.75||USD",
+  ]);
 });

@@ -8,10 +8,15 @@ export const COLUMNS = {
   수수료: ["수수료"],
   세금: ["제세금합", "제세금", "세금합계", "세금", "거래세"],
   통화: ["통화코드", "통화", "마켓"],
+  입출금액: ["입출금액"],
+  외화금액: ["외화거래금액"],
+  외화입출금액: ["외화입출금액"],
 };
 const COLUMN_NAMES = new Set(Object.values(COLUMNS).flat());
 export const OUTPUT = ["증권사", "날짜", "시각", "구분", "종목", "수량", "단가", "금액", "수수료", "세금", "통화"];
-const SCALED = new Set(["수량", "금액", "수수료", "세금"]);
+// 앞에서부터 0이 아닌 첫 값: 해외 거래는 외화, 입출금은 거래금액이 비어 있을 수 있음
+const AMOUNTS = ["외화금액", "외화입출금액", "금액", "입출금액"];
+const SCALED =new Set(["수량", "금액", "수수료", "세금"]);
 
 // 위에서부터 먼저 맞는 것: "배당금입금" → 배당, "매수취소" → 취소
 const KINDS = [
@@ -207,9 +212,12 @@ export function convertTable(rows, broker, factor, names) {
     const record = Object.fromEntries(OUTPUT.map((column) => [column, ""]));
     Object.assign(record, { 증권사: broker, 날짜: when[0], 시각: when[1], 구분: kind });
     if (WITH_SYMBOL.has(kind)) record.종목 = scrub(cell("종목"), names);
+    if (kind === "기타") count(`기타 종류: ${shape(cell("구분"))}`);
+    const amount = AMOUNTS.find((column) => parseNumber(cell(column))?.digits) ?? "금액";
     let currency = cell("통화");
+    if ("외화금액" in header && !amount.startsWith("외화")) currency = "KRW";
     for (const column of ["수량", "단가", "금액", "수수료", "세금"]) {
-      const number = parseNumber(cell(column));
+      const number = parseNumber(cell(column === "금액" ? amount : column));
       if (number === null) continue;
       if (number === undefined) {
         record[column] = "확인불가";
@@ -220,6 +228,10 @@ export function convertTable(rows, broker, factor, names) {
       if ((column === "단가" || column === "금액") && !currency) currency = number.unit === "원" ? "KRW" : number.unit;
     }
     record.통화 = /^[A-Z]{3,5}$/.test(currency) ? currency : "";
+    if (kind === "매수" || kind === "매도") {
+      const { 수량: quantity, 단가: price, 금액: total } = record;
+      if (!(Math.abs(quantity * price - total) <= total * 0.02)) count("수량×단가와 금액이 다른 행");
+    }
     count("내보낸 행");
     count(`구분:${kind}`);
     records.push(record);
@@ -240,12 +252,25 @@ export function toCsv(records) {
 }
 
 // PDF에는 표가 없고 글자와 좌표만 있음 → 제목 줄의 가로 위치와 가장 많이 겹치는 열에 배정
-// ponytail: 두 줄로 나뉜 거래·제목은 못 합침. 실제 증권사 PDF를 확인하고 추가
 export function layoutPages(pages) {
   const rows = [];
   let columns = null;
+  let stacked = null;
   for (const [page, items] of pages.entries()) {
-    for (const line of groupLines(items)) {
+    const lines = groupLines(items);
+    const headerAt = lines.findIndex((line, i) => isStackedHeader(line, lines[i + 1]));
+    if (headerAt >= 0) {
+      // 쪽마다 되풀이되는 표 앞 안내(계좌번호·고객명)는 첫 쪽만
+      if (!stacked) rows.push(...lines.slice(0, headerAt).map((line) => mergeCells(line).map((cell) => clean(cell.text))));
+      stacked = stackedColumns(lines[headerAt], lines[headerAt + 1]);
+      rows.push(stacked.names, ...readStacked(lines.slice(headerAt + 2), stacked));
+      continue;
+    }
+    if (stacked) {
+      rows.push(...readStacked(lines, stacked));
+      continue;
+    }
+    for (const line of lines) {
       const cells = mergeCells(line);
       const texts = cells.map((cell) => clean(cell.text));
       if (findHeader(texts)) {
@@ -267,6 +292,99 @@ export function layoutPages(pages) {
     }
   }
   return rows;
+}
+
+// 90도 돌아간 표: 글자 방향(turn = 90도 단위) 중 가장 많은 쪽을 가로로 되돌림
+export function upright(items) {
+  const counts = [0, 0, 0, 0];
+  for (const { text, turn } of items) counts[turn] += text.trim().length;
+  const turn = counts.indexOf(Math.max(...counts));
+  return items.map(({ text, x, y, width, height }) => {
+    const [left, up] = [[x, y], [y, -x], [-x, -y], [-y, x]][turn];
+    return { text, left, right: left + width, y: up, height };
+  });
+}
+
+// 거래 한 건이 두 줄인 표: 윗줄 거래일자·거래종류·거래금액, 아랫줄 거래수량·단가·종목명
+function isStackedHeader(line, below) {
+  if (!below || !findHeader(mergeCells(line).map((cell) => cell.text))) return false;
+  const names = mergeCells(below).map((cell) => cell.text);
+  return countKnownNames(names) >= 2 && !names.some((name) => /\d/.test(name));
+}
+
+function stackedColumns(line, below) {
+  const [top, bottom] = [mergeCells(line), mergeCells(below)];
+  const names = [...top, ...bottom].map((cell) => clean(cell.text));
+  return {
+    names,
+    date: findHeader(names).날짜,
+    top: columnStarts(top),
+    bottom: columnStarts(bottom),
+    gap: line[0].y - below[0].y,
+  };
+}
+
+// 제목은 칸 가운데, 값은 칸 끝에 붙음 → 가까운 제목을 고르면 옆 칸으로 감
+// 칸 끝 = 2 × 제목 중심 − 칸 시작. 모든 경계가 제목 사이에 오는 첫 시작점 범위의 중간값 사용
+function columnStarts(cells) {
+  const boundaries = [];
+  let [base, sign, low, high] = [0, 1, -Infinity, Infinity];
+  for (const [i, cell] of cells.slice(0, -1).entries()) {
+    base = cell.left + cell.right - base;
+    sign = -sign;
+    boundaries.push([base, sign]);
+    const limits = [cell.right - base, cells[i + 1].left - base].map((limit) => limit * sign);
+    low = Math.max(low, Math.min(...limits));
+    high = Math.min(high, Math.max(...limits));
+  }
+  if (low >= high) return [-Infinity, ...cells.slice(1).map((cell, i) => (cells[i].right + cell.left) / 2)];
+  const start = (low + high) / 2;
+  return [-Infinity, ...boundaries.map(([offset, direction]) => offset + direction * start)];
+}
+
+function readStacked(lines, { names, date, top, bottom, gap }) {
+  const rows = [];
+  let open = null;
+  for (const line of lines) {
+    const { y } = line[0];
+    if (open && open.y - y < gap * 1.5) {
+      open.row.push(...placeWords(line, bottom));
+      open = null;
+      continue;
+    }
+    const row = placeWords(line, top);
+    rows.push(row);
+    open = parseDate(row[date]) ? { row, y } : null;
+  }
+  return rows.map((row) => names.map((_, i) => row[i] ?? ""));
+}
+
+function placeWords(line, starts) {
+  const row = starts.map(() => "");
+  const ends = starts.map(() => -Infinity);
+  for (const word of line.flatMap(splitWords)) {
+    const center = (word.left + word.right) / 2;
+    const i = starts.findLastIndex((start) => start <= center);
+    const space = word.left - ends[i] > word.height * 0.15 ? " " : "";
+    row[i] = clean(row[i] + space + word.text);
+    ends[i] = word.right;
+  }
+  return row;
+}
+
+// pdf.js가 옆 칸까지 한 덩어리로 줄 때가 있음("43,000 삼성전자") → 낱말별 위치를 글자 폭으로 추정
+function splitWords(item) {
+  const size = (text) => [...text].reduce((sum, char) => sum + charWidth(char), 0);
+  const scale = (item.right - item.left) / size(item.text);
+  return Array.from(item.text.matchAll(/\S+/g), ({ 0: text, index }) => {
+    const left = item.left + size(item.text.slice(0, index)) * scale;
+    return { text, left, right: left + size(text) * scale, height: item.height };
+  });
+}
+
+function charWidth(char) {
+  if (/[.,:\s]/.test(char)) return 0.28;
+  return char > "\u1100" ? 1 : 0.56;
 }
 
 function groupLines(items) {
