@@ -1,4 +1,4 @@
-const CACHE = "invest-mask-3";
+const CACHE = "invest-mask-4";
 const ASSETS = [
   "./",
   "app.js",

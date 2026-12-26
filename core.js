@@ -39,6 +39,13 @@ const SAFE_TERMS = [
   "현금", "신용", "계좌", "배당금", "외화", "원화", "국내", "해외", "주식", "대체", "이체", "상대", "거래", "내역", "기준", "변동", "후",
 ].sort((a, b) => b.length - a.length);
 const SAFE_CELL = new RegExp(`^(?:${SAFE_TERMS.join("|")}|[\\s()\\[\\]/·_-])+$`);
+// 보여 줘도 되는 낱말만 남기고 나머지 글자는 ○, 숫자는 9: "김철수 이체입금" → "○○○ 이체입금"
+const HINT_TERMS = [
+  ...SAFE_TERMS, "일자", "일시", "유가", "증권", "은행", "결제", "매매", "평가", "손익", "대출", "이율", "만기", "담보", "처리",
+  "채권", "상품", "펀드", "대상", "메모", "방법", "매체", "입출", "미수", "변제", "연체", "지점", "발급", "용도", "기간", "페이지",
+  "세액", "소득세", "주민세", "농특세", "예탁", "증거금", "환산", "약정", "제비용",
+].filter((term) => term.length >= 2).sort((a, b) => b.length - a.length);
+const HINT_OR_CHAR = new RegExp(`(${HINT_TERMS.join("|")})|.`, "gu");
 const DATE = /^\s*(20\d\d)\D{0,2}(\d{1,2})\D{0,2}(\d{1,2})(?!\d)(?:\D{0,4}(\d{1,2}:\d{2}))?/;
 const NUMBER = /^([-+(]?)\s*[₩$]?\s*([\d,]*\.?\d+)\)?\s*([A-Za-z]{2,10}|원|주|좌)?$/;
 
@@ -68,7 +75,14 @@ export function shape(cell) {
   if (SAFE_CELL.test(cell)) return cell;
   const day = cell.match(DATE);
   if (day) return "날짜:" + day[0].trim().replace(/\d/g, "9");
-  return NUMBER.test(cell) ? "<숫자>" : "<글자>";
+  if (NUMBER.test(cell)) return "<숫자>";
+  return HINT_TERMS.some((term) => cell.includes(term)) ? cell.replace(HINT_OR_CHAR, hideUnlessTerm).slice(0, 24) : "<글자>";
+}
+
+function hideUnlessTerm(char, term) {
+  if (term) return term;
+  if (/\d/.test(char)) return "9";
+  return /[\p{L}\p{N}]/u.test(char) ? "○" : char;
 }
 
 export function describe(rows) {
@@ -79,7 +93,7 @@ export function describe(rows) {
     return [`${filled.length}행, 제목 줄 찾음`, ...filled.slice(from, from + 5).map(outline)].join("\n");
   }
   const from = Math.max(0, likelyTable(filled) - 2);
-  return [`${filled.length}행, 제목 줄 못 찾음, ${from + 1}번째 줄부터`, ...filled.slice(from, from + 18).map(outline)].join("\n");
+  return [`${filled.length}행, 제목 줄 못 찾음, ${from + 1}번째 줄부터`, ...filled.slice(from, from + 110).map(outline)].join("\n");
 }
 
 function countKnownNames(row) {
@@ -93,14 +107,9 @@ function likelyTable(rows) {
   return rows.findIndex((row) => row.length >= 4);
 }
 
-// 아는 제목 3개 이상 + 숫자 없음 → 제목 줄로 보고 모르는 제목도 표시. 나머지 줄은 값 가림
 function outline(row) {
-  const isTitle = countKnownNames(row) >= 3 && !row.some((cell) => /\d/.test(cell));
-  const cells = row.map((cell, i) => {
-    const text = isTitle && cell ? cell : shape(cell);
-    return row.lefts ? `${text}@${row.lefts[i]}` : text;
-  });
-  return "  " + cells.join(" | ");
+  const cells = row.map((cell, i) => shape(cell) + (row.spans ? `@${row.spans[i]}` : ""));
+  return `  ${row.place ?? ""}${cells.join(" | ")}`;
 }
 
 function classify(text) {
@@ -235,7 +244,7 @@ export function toCsv(records) {
 export function layoutPages(pages) {
   const rows = [];
   let columns = null;
-  for (const items of pages) {
+  for (const [page, items] of pages.entries()) {
     for (const line of groupLines(items)) {
       const cells = mergeCells(line);
       const texts = cells.map((cell) => clean(cell.text));
@@ -250,8 +259,9 @@ export function layoutPages(pages) {
         }
         rows.push(row);
       } else {
-        // 두 줄 제목의 열 맞춤 단서. 10 단위로 반올림해 금액 자릿수 노출 줄임
-        texts.lefts = cells.map((cell) => Math.round(cell.left / 10) * 10);
+        // 여러 줄 제목·거래를 맞추는 단서: 쪽, 세로 위치, 가로 시작-끝
+        texts.place = `p${page + 1} y${Math.round(cells[0].y)} `;
+        texts.spans = cells.map((cell) => `${Math.round(cell.left)}-${Math.round(cell.right)}`);
         rows.push(texts);
       }
     }

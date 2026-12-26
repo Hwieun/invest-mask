@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { convertTable, describe, finish, layoutPages, newFactor, parseFactor, toCsv } from "./core.js";
+import { convertTable, describe, finish, layoutPages, newFactor, parseFactor, shape, toCsv } from "./core.js";
 import { parseCsv } from "./readers.js";
 
 const HEADER = ["거래일자", "거래구분", "종목명", "수량", "단가", "거래금액", "수수료", "상대계좌", "잔액"];
@@ -84,7 +84,14 @@ test("제목이 두 줄인 PDF는 표지 대신 표 부분을 값 없이 보여 
   const text = describe(layoutPages([cover, table]));
   hidden(text);
   assert.ok(!text.includes("삼성전자"));
-  assert.match(text, /거래일자@0 \| 종목명@100 \| 수량@200 \| 유가잔고@300/);
-  assert.match(text, /거래종류@0 \| 단가@200/);
-  assert.match(text, /날짜:9999-99-99@0 \| <글자>@100 \| <숫자>@200/);
+  assert.match(text, /p2 y700 거래일자@0-30 \| 종목명@100-130 \| 수량@200-230 \| 유가잔고@300-330/);
+  assert.match(text, /거래종류@0-30 \| 단가@200-230/);
+  assert.match(text, /날짜:9999-99-99@0-30 \| <글자>@100-130 \| <숫자>@200-230/);
+});
+
+test("금융 용어만 남기고 이름과 숫자는 가린다", () => {
+  assert.equal(shape("김철수 이체입금"), "○○○ 이체입금");
+  assert.equal(shape("국민은행 123-45"), "○○은행 999-99");
+  assert.equal(shape("홍길동"), "<글자>");
+  assert.equal(shape("7,654,321"), "<숫자>");
 });
