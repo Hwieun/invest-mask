@@ -1,11 +1,11 @@
 // ?v=: 버전 올릴 때 index.html·app.js·readers.js를 같이 변경. 다르면 core.js가 두 번 로드 → Unreadable 구분 실패
-import { clean, convertTable, describe, finish, newFactor, OUTPUT, parseFactor, toCsv, Unreadable } from "./core.js?v=6";
-import { readFile } from "./readers.js?v=6";
+import { clean, convertTable, describe, finish, newFactor, OUTPUT, parseFactor, toCsv, Unreadable } from "./core.js?v=7";
+import { readFile } from "./readers.js?v=7";
 
 const $ = (id) => document.getElementById(id);
 const FACTOR_KEY = "invest-mask-factor";
 const NUMERIC = new Set(["수량", "단가", "금액", "수수료", "세금"]);
-const WARNINGS = ["날짜가 없어 뺀 행", "숫자를 못 읽은 칸", "표를 못 찾음", "수량×단가와 금액이 다른 행"];
+const WARNINGS = ["날짜가 없어 뺀 행", "숫자를 못 읽은 칸", "표를 못 찾음", "수량×단가와 금액이 다른 행", "수량이나 단가가 없는 매매"];
 const files = [];
 let csvUrl = null;
 
@@ -112,7 +112,7 @@ async function busy(button, work) {
 }
 
 async function peek() {
-  const parts = ["버전 6"];
+  const parts = ["버전 7"];
   for (const [i, entry] of files.entries()) {
     const type = entry.file.name.split(".").pop().toLowerCase();
     try {

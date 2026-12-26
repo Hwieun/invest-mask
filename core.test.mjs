@@ -117,6 +117,7 @@ function turnedPage(trades) {
       right(x + 17, 218, t.price);
       if (t.name) add(x + 17, 221, t.name);
     }
+    if (t.wrapped) [add(x + 12, 226, t.wrapped[0]), add(x + 22, 226, t.wrapped[1])];
     if (t.currency) add(x + 17, 707, t.currency);
   });
   return items;
@@ -170,4 +171,28 @@ test("주식과 돈이 따로 적힌 거래를 한 번만 센다", () => {
 test("돈만 적힌 매수·매도는 매매로 센다", () => {
   const rows = [["거래일자", "거래종류", "거래금액"], ["2020/03/20", "매수출금", "430,000"]];
   assert.equal(convertTable(rows, "", parseFactor("1"), []).records[0].구분, "매수");
+});
+
+test("종목명이 두 줄로 접혀도 수량을 읽는다", () => {
+  const trade = { date: "2020/04/01", kind: "주식매수입고", quantity: "4", price: "10,000", wrapped: ["아주긴이름의", "상장지수"], amount: "40,000", fee: "10" };
+  const { records, stats } = convertTable(layoutPages([upright(turnedPage([trade, TRADES[1]]))]), "", parseFactor("1"), []);
+  assert.deepEqual(records.map((r) => [r.종목, r.수량, r.단가, r.금액].join("|")), ["아주긴이름의 상장지수|4|10000|40000", "삼성전자|10|43000|430000"]);
+  assert.equal(stats["날짜가 없어 뺀 행"], undefined);
+});
+
+test("배당 세금은 배당 수입으로 세지 않고, 합계는 비율로만 보인다", () => {
+  const rows = [
+    ["거래일자", "거래종류", "종목명", "거래수량", "단가", "거래금액", "수수료", "제세금합"],
+    ["2020/03/20", "주식매수입고", "삼성전자", "10", "43,000", "430,000", "43", ""],
+    ["2020/03/24", "주식매수출금", "", "", "", "430,000", "43", ""],
+    ["2021/04/01", "배당금입금", "삼성전자", "", "", "10,000", "", "1,540"],
+    ["2021/04/02", "배당세금출금", "삼성전자", "", "", "300", "", "300"],
+    ["2021/04/03", "세금환급금", "삼성전자", "", "", "70", "", ""],
+    ["2021/04/04", "김철수이체입금", "삼성전자", "", "", "70", "", ""],
+  ];
+  assert.deepEqual(convertTable(rows, "", parseFactor("1"), []).records.map((r) => r.구분), ["매수", "결제", "배당", "세금", "환급", "입금"]);
+  const text = describe(rows);
+  assert.match(text, /매수입고÷매수출금 통화 없음: 1\.000/);
+  assert.match(text, /세금÷금액 0\.154/);
+  assert.ok(!/김철수|삼성전자|430|1,540/.test(text));
 });

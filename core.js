@@ -18,10 +18,12 @@ export const OUTPUT = ["증권사", "날짜", "시각", "구분", "종목", "수
 const AMOUNTS = ["외화금액", "외화입출금액", "금액", "입출금액"];
 const SCALED = new Set(["수량", "금액", "수수료", "세금"]);
 
-// 위에서부터 먼저 맞는 것: "배당금입금" → 배당, "매수취소" → 취소, "주식매수입고" → 매수
+// 위에서부터 먼저 맞는 것: "배당금입금" → 배당, "매수취소" → 취소, "주식매수입고" → 매수, "배당세금출금" → 세금
 const KINDS = [
   ["취소", /취소|정정/],
   ["환전", /환전|외화매[수도]/],
+  ["환급", /환급/],
+  ["세금", /세금|원천징수/],
   ["배당", /배당|분배금/],
   ["이자", /이자|이용료/],
   ["매수", /매수/],
@@ -30,10 +32,9 @@ const KINDS = [
   ["출고", /출고/],
   ["입금", /입금/],
   ["출금", /출금/],
-  ["세금", /세금|원천징수/],
   ["수수료", /수수료/],
 ];
-const WITH_SYMBOL = new Set(["매수", "매도", "배당", "입고", "출고", "취소"]);
+const WITH_SYMBOL = new Set(["매수", "매도", "배당", "세금", "환급", "입고", "출고", "취소"]);
 
 const SAFE_TERMS = [
   ...Object.values(COLUMNS).flat(),
@@ -97,12 +98,12 @@ export function describe(rows) {
   const start = filled.findIndex((row) => findHeader(row));
   if (start >= 0) {
     const from = Math.max(0, start - 1);
-    const { stats } = convertTable(rows, "", parseFactor("1"), []);
+    const { stats, kinds } = convertTable(rows, "", parseFactor("1"), []);
     return [
       `${filled.length}행, 제목 줄 찾음`,
       ...filled.slice(from, from + 5).map(outline),
       "  거래 종류별 건수와 값이 있는 칸:",
-      ...summarizeKinds(filled),
+      ...summarizeKinds(kinds),
       `  읽은 결과: ${Object.entries(stats).map(([key, n]) => `${key} ${n}`).join(", ")}`,
     ].join("\n");
   }
@@ -110,25 +111,40 @@ export function describe(rows) {
   return [`${filled.length}행, 제목 줄 못 찾음, ${from + 1}번째 줄부터`, ...filled.slice(from, from + 110).map(outline)].join("\n");
 }
 
-function summarizeKinds(rows) {
-  let header = null;
-  const kinds = new Map();
-  for (const row of rows) {
-    const next = findHeader(row);
-    if (next) header = next;
-    if (next || !header || !parseDate(row[header.날짜] ?? "")) continue;
-    const name = shape(row[header.구분] ?? "");
-    const kind = kinds.get(name) ?? { total: 0, filled: {} };
-    kinds.set(name, kind);
-    kind.total++;
-    for (const [column, i] of Object.entries(header)) {
-      if (column !== "날짜" && column !== "구분" && /[^0.,\s-]/.test(row[i] ?? "")) kind.filled[column] = (kind.filled[column] ?? 0) + 1;
+// 금액 대신 비율만 → 값을 드러내지 않고 열·통화가 맞는지 확인
+function summarizeKinds(kinds) {
+  const lines = Array.from(kinds, ([name, { total, filled, ratios }]) => {
+    const parts = Object.entries(filled).map(([column, n]) => `${column} ${n}`);
+    for (const [label, values] of Object.entries(ratios)) {
+      const sorted = values.toSorted((a, b) => a - b);
+      const [low, middle, high] = [sorted[0], sorted[sorted.length >> 1], sorted.at(-1)].map((n) => Number(n.toPrecision(3)));
+      parts.push(`${label} ${middle} (${low}~${high})`);
+    }
+    return `  - ${name} ${total}건: ${parts.join(", ")}`;
+  });
+  return [...lines, ...compareTotals(kinds, "매수입고", "매수출금"), ...compareTotals(kinds, "매도출고", "매도입금")];
+}
+
+// 1에 가까우면 빠지거나 두 번 센 거래가 없음
+function compareTotals(kinds, stock, cash) {
+  const totals = {};
+  for (const [name, { sums }] of kinds) {
+    const side = [stock, cash].find((term) => name.includes(term));
+    if (!side) continue;
+    for (const [currency, sum] of Object.entries(sums)) {
+      totals[currency] ??= { [stock]: 0, [cash]: 0 };
+      totals[currency][side] += sum;
     }
   }
-  return Array.from(kinds, ([name, { total, filled }]) => {
-    const columns = Object.entries(filled).map(([column, n]) => `${column} ${n}`);
-    return `  - ${name} ${total}건: ${columns.join(", ")}`;
-  });
+  return Object.entries(totals)
+    .filter(([, total]) => total[cash])
+    .map(([currency, total]) => `  합계 비교 ${stock}÷${cash} ${currency || "통화 없음"}: ${(total[stock] / total[cash]).toFixed(3)}`);
+}
+
+// 종목이 있는 거래의 종류는 증권사 용어라 그대로 표시. 이체는 사람 이름이 섞일 수 있어 가림
+function kindName(text, symbol) {
+  const isTerm = symbol && !/이체|송금/.test(text) && HINT_TERMS.some((term) => text.includes(term));
+  return isTerm ? text.replace(/\d/g, "9").slice(0, 24) : shape(text);
 }
 
 function countKnownNames(row) {
@@ -220,10 +236,25 @@ function scrub(text, names) {
   return text.replace(/\d(?:[- ]?\d){6,}/g, "***");
 }
 
+function addToSummary(summary, record, filled, expected) {
+  summary.total++;
+  for (const column of filled) summary.filled[column] = (summary.filled[column] ?? 0) + 1;
+  const amount = Number(record.금액);
+  if (!amount) return;
+  summary.sums[record.통화] = (summary.sums[record.통화] ?? 0) + amount;
+  const ratios = {
+    "금액÷(수량×단가)": expected && amount / expected,
+    "수수료÷금액": record.수수료 / amount,
+    "세금÷금액": record.세금 / amount,
+  };
+  for (const [label, ratio] of Object.entries(ratios)) if (ratio > 0) (summary.ratios[label] ??= []).push(ratio);
+}
+
 export function convertTable(rows, broker, factor, names) {
   let header = null;
   const records = [];
   const stats = {};
+  const kinds = new Map();
   const count = (key) => (stats[key] = (stats[key] ?? 0) + 1);
   // "매수입고"와 "매수출금"이 따로 적힌 표 → 주식 쪽만 매매, 돈 쪽은 결제. 한 거래를 두 번 세는 것 방지
   const cashApart = rows.some((row) => row.some((cell) => /매수입고|매도출고/.test(cell)));
@@ -244,12 +275,13 @@ export function convertTable(rows, broker, factor, names) {
       count("날짜가 없어 뺀 행");
       continue;
     }
+    const name = kindName(cell("구분"), cell("종목"));
     let kind = classify(cell("구분"));
     if (cashApart && isTrade(kind) && /[입출]금/.test(cell("구분"))) kind = "결제";
     const record = Object.fromEntries(OUTPUT.map((column) => [column, ""]));
     Object.assign(record, { 증권사: broker, 날짜: when[0], 시각: when[1], 구분: kind });
     if (WITH_SYMBOL.has(kind)) record.종목 = scrub(cell("종목"), names);
-    if (kind === "기타") count(`기타 종류: ${shape(cell("구분"))}`);
+    if (kind === "기타") count(`기타 종류: ${name}`);
     const amount = AMOUNTS.find((column) => parseNumber(cell(column))?.digits) ?? "금액";
     let currency = cell("통화");
     if ("외화금액" in header && !amount.startsWith("외화")) currency = "KRW";
@@ -265,10 +297,15 @@ export function convertTable(rows, broker, factor, names) {
       if ((column === "단가" || column === "금액") && !currency) currency = number.unit === "원" ? "KRW" : number.unit;
     }
     record.통화 = /^[A-Z]{3,5}$/.test(currency) ? currency : "";
+    const { 수량: quantity, 단가: price, 금액: total } = record;
+    const expected = quantity * price;
     if (isTrade(kind)) {
-      const { 수량: quantity, 단가: price, 금액: total } = record;
-      if (!(Math.abs(quantity * price - total) <= total * 0.02)) count("수량×단가와 금액이 다른 행");
+      if (!expected) count("수량이나 단가가 없는 매매");
+      else if (!(Math.abs(expected - total) <= total * 0.02)) count("수량×단가와 금액이 다른 행");
     }
+    if (!kinds.has(name)) kinds.set(name, { total: 0, filled: {}, ratios: {}, sums: {} });
+    const filled = Object.keys(header).filter((column) => column !== "날짜" && column !== "구분" && /[^0.,\s-]/.test(cell(column)));
+    addToSummary(kinds.get(name), record, filled, isTrade(kind) ? expected : 0);
     count("내보낸 행");
     count(`구분:${kind}`);
     records.push(record);
@@ -279,7 +316,7 @@ export function convertTable(rows, broker, factor, names) {
     if (onTrades) for (const r of records) if (r.구분 === "결제") r[column] = "";
   }
   if (!header) count("표를 못 찾음");
-  return { records, stats };
+  return { records, stats, kinds };
 }
 
 export function finish(records) {
@@ -389,16 +426,17 @@ function readStacked(lines, { names, date, top, bottom, gap }) {
   let open = null;
   for (const line of lines) {
     const { y } = line[0];
+    // 종목명이 접히면 이름·수량·이름 세 줄 → 거래 간격(제목 두 줄 간격의 2배) 전까지 모두 같은 거래
     if (open && open.y - y < gap * 1.5) {
-      open.row.push(...placeWords(line, bottom));
-      open = null;
+      placeWords(line, bottom).forEach((text, i) => (open.lower[i] = clean(`${open.lower[i]} ${text}`)));
       continue;
     }
-    const row = placeWords(line, top);
-    rows.push(row);
-    open = parseDate(row[date]) ? { row, y } : null;
+    const upper = placeWords(line, top);
+    const lower = bottom.map(() => "");
+    rows.push([upper, lower]);
+    open = parseDate(upper[date]) ? { lower, y } : null;
   }
-  return rows.map((row) => names.map((_, i) => row[i] ?? ""));
+  return rows.map((row) => row.flat());
 }
 
 function placeWords(line, starts) {
