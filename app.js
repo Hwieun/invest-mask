@@ -1,5 +1,6 @@
-import { clean, convertTable, describe, finish, newFactor, OUTPUT, parseFactor, toCsv, Unreadable } from "./core.js";
-import { readFile } from "./readers.js";
+// ?v=: 버전 올릴 때 index.html·app.js·readers.js를 같이 변경. 다르면 core.js가 두 번 로드 → Unreadable 구분 실패
+import { clean, convertTable, describe, finish, newFactor, OUTPUT, parseFactor, toCsv, Unreadable } from "./core.js?v=3";
+import { readFile } from "./readers.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const FACTOR_KEY = "invest-mask-factor";
@@ -111,7 +112,7 @@ async function busy(button, work) {
 }
 
 async function peek() {
-  const parts = [];
+  const parts = ["버전 3"];
   for (const [i, entry] of files.entries()) {
     const type = entry.file.name.split(".").pop().toLowerCase();
     try {

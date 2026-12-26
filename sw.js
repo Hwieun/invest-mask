@@ -1,4 +1,4 @@
-const CACHE = "invest-mask-1";
+const CACHE = "invest-mask-3";
 const ASSETS = [
   "./",
   "app.js",
@@ -40,7 +40,8 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  const requests = ASSETS.map((url) => new Request(url, { cache: "no-cache" }));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -52,8 +53,8 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// 네트워크 우선: 새 버전이 바로 보이고, 끊기면 저장본 사용
+// 네트워크 우선, 끊기면 저장본. no-cache: GitHub Pages max-age=600 → 없으면 10분간 옛 버전
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || new URL(event.request.url).origin !== location.origin) return;
-  event.respondWith(fetch(event.request).catch(() => caches.match(event.request, { ignoreSearch: true })));
+  event.respondWith(fetch(event.request, { cache: "no-cache" }).catch(() => caches.match(event.request, { ignoreSearch: true })));
 });
